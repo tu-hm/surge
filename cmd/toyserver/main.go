@@ -1,10 +1,3 @@
-// toyserver: a test target for surge with fault knobs.
-//
-//	go run ./cmd/toyserver -delay 5ms -jitter 20ms -freeze 1s@10s -error 2% -concurrency 50
-//
-// GET  /count  how many requests the server has received
-// POST /reset  zero the count and restart the freeze clock
-// anything else is a normal request
 package main
 
 import (
@@ -44,7 +37,7 @@ func main() {
 	}
 
 	var count atomic.Int64
-	var firstNano atomic.Int64 // when the first request arrived (0 = none yet)
+	var firstNano atomic.Int64
 	var slots chan struct{}
 	if *conc > 0 {
 		slots = make(chan struct{}, *conc)
@@ -62,11 +55,11 @@ func main() {
 		count.Add(1)
 		firstNano.CompareAndSwap(0, time.Now().UnixNano())
 
-		if slots != nil { // concurrency limit: wait for a free slot
+		if slots != nil {
 			slots <- struct{}{}
 			defer func() { <-slots }()
 		}
-		if freezeFor > 0 { // freeze window: hold the request until it ends
+		if freezeFor > 0 {
 			start := time.Unix(0, firstNano.Load()).Add(freezeAt)
 			end := start.Add(freezeFor)
 			if now := time.Now(); now.After(start) && now.Before(end) {

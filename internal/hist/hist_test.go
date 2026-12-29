@@ -52,3 +52,23 @@ func TestMergeEqualsSingle(t *testing.T) {
 		t.Fatal("merged histogram differs from recording everything into one")
 	}
 }
+
+func TestPercentileEdges(t *testing.T) {
+	var h Hist
+	if got := h.Percentile(99); got != 0 {
+		t.Errorf("empty: got %v, want 0", got)
+	}
+
+	h.Record(time.Nanosecond)
+	if got := h.Percentile(50); got != time.Nanosecond {
+		t.Errorf("1ns: got %v, want it capped at the max", got)
+	}
+
+	h.Record(time.Hour)
+	if got := h.Percentile(100); got < 400*time.Second || got > time.Hour {
+		t.Errorf("1h: got %v, want the last bucket", got)
+	}
+	if h.Max() != time.Hour || h.Total() != 2 {
+		t.Errorf("max %v, total %d; want 1h, 2", h.Max(), h.Total())
+	}
+}

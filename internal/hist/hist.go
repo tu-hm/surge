@@ -57,7 +57,8 @@ func (h *Hist) Percentile(p float64) time.Duration {
 	for i, c := range h.counts {
 		seen += c
 		if seen >= target {
-			return time.Duration(math.Pow(1+Growth, float64(i))) * time.Microsecond
+			mid := time.Duration(math.Pow(1+Growth, float64(i)+0.5) * float64(time.Microsecond))
+			return min(mid, h.max)
 		}
 	}
 	return h.max

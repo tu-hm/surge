@@ -11,12 +11,12 @@ type Config struct {
 	URL, Method, Body string
 	Headers http.Header
 
-	Model string // "close" or "open"
-	VUs int // virtual users
+	Model string
+	VUs int
 	Think time.Duration
 
-	Rate int // requests per second
-	MaxInFlight int // max requests at once
+	Rate int
+	MaxInFlight int
 
 	Duration time.Duration
 	Timeout time.Duration
