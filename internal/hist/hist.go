@@ -52,7 +52,7 @@ func (h *Hist) Percentile(p float64) time.Duration {
 		return 0
 	}
 	
-	target := int64(math.Ceil(p * float64(h.total)))
+	target := int64(math.Ceil(p / 100 * float64(h.total)))
 	var seen int64
 	for i, c := range h.counts {
 		seen += c

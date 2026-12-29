@@ -37,6 +37,11 @@ func (c *Config) Validate() error {
 	case u.Host == "":
 		return fmt.Errorf("--url %q: no host", c.URL)
 	}
+	switch c.Method {
+	case "GET", "POST", "PUT", "PATCH", "DELETE":
+	default:
+		return fmt.Errorf("--method must be GET, POST, PUT, PATCH or DELETE, not %q", c.Method)
+	}
 	switch c.Model {
 	case "closed":
 		if c.VUs < 1 {
