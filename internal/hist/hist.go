@@ -1,5 +1,10 @@
 package hist
 
+import (
+	"math"
+	"time"
+)
+
 const (
 	Growth = 0.01
 	NBuckets = 2000
