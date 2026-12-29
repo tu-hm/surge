@@ -39,7 +39,7 @@ func doOne(client *http.Client, cfg Config) (time.Duration, string) {
 
 	t0 := time.Now()
 	resp, err := client.Do(req)
-	if err != nil {
+	if err == nil {
 		_, err = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
