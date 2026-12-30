@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/tu-hm/surge/internal/scenario"
 )
 
 func newClient(cfg Config) *http.Client {
@@ -29,16 +31,16 @@ func newClient(cfg Config) *http.Client {
 	}
 }
 
-func doOne(ctx context.Context, client *http.Client, cfg Config) string {
-	req, err := http.NewRequestWithContext(ctx, cfg.Method, cfg.URL, strings.NewReader(cfg.Body))
+func doOne(ctx context.Context, client *http.Client, call scenario.Call) result {
+	req, err := http.NewRequestWithContext(ctx, call.Method, call.URL, strings.NewReader(call.Body))
 	if err != nil {
-		return "conn_error"
+		return result{name: call.Name, class: "conn_error"}
 	}
 
-	if cfg.Headers != nil {
-		req.Header = cfg.Headers.Clone()
+	if call.Header != nil {
+		req.Header = call.Header
 	}
-	if host := cfg.Headers.Get("Host"); host != "" {
+	if host := call.Header.Get("Host"); host != "" {
 		req.Host = host
 	}
 
@@ -48,7 +50,11 @@ func doOne(ctx context.Context, client *http.Client, cfg Config) string {
 		resp.Body.Close()
 	}
 
-	return classify(resp, err)
+	res := result{name: call.Name, class: classify(resp, err)}
+	if err == nil {
+		res.code = resp.StatusCode
+	}
+	return res
 }
 
 func classify(resp *http.Response, err error) string {
@@ -109,10 +115,11 @@ func runClosed(stop, reqCtx context.Context, cfg Config, client *http.Client, s 
 
 func runUser(ctx, reqCtx context.Context, cfg Config, client *http.Client, s *Stats) {
 	for ctx.Err() == nil {
+		call := cfg.nextCall()
 		s.begin(0)
 		t0 := time.Now()
-		class := doOne(reqCtx, client, cfg)
-		s.add(time.Since(t0), class)
+		res := doOne(reqCtx, client, call)
+		s.add(time.Since(t0), res)
 		if !sleep(ctx, cfg.Think) {
 			return
 		}

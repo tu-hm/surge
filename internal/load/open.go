@@ -33,8 +33,8 @@ func runOpen(stop, reqCtx context.Context, cfg Config, client *http.Client, s *S
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			class := doOne(reqCtx, client, cfg)
-			s.add(time.Since(intended), class)
+			res := doOne(reqCtx, client, cfg.nextCall())
+			s.add(time.Since(intended), res)
 			<-slots
 		}()
 	}

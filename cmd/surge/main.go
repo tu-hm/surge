@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/tu-hm/surge/internal/load"
+	"github.com/tu-hm/surge/internal/scenario"
 )
 
 type headerFlag http.Header
@@ -29,15 +30,24 @@ func (h headerFlag) Set(v string) error {
 	return nil
 }
 
+type listFlag []string
+
+func (l *listFlag) String() string { return "" }
+
+func (l *listFlag) Set(v string) error {
+	*l = append(*l, v)
+	return nil
+}
+
 func main() {
 	if len(os.Args) < 2 || os.Args[1] != "run" {
-		fmt.Fprintln(os.Stderr, "Usage: surge run --url URL [flags]   (surge run -h lists the flags)")
+		fmt.Fprintln(os.Stderr, "Usage: surge run (--url URL | --scenario FILE) [flags]   (surge run -h lists the flags)")
 		os.Exit(2)
 	}
 
 	cfg := load.Config{Headers: http.Header{}}
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
-	fs.StringVar(&cfg.URL, "url", "", "target URL, http:// or https:// (required)")
+	fs.StringVar(&cfg.URL, "url", "", "target URL, http:// or https:// (required without --scenario)")
 	fs.StringVar(&cfg.Method, "method", "GET", "GET, POST, PUT, PATCH or DELETE")
 	fs.Var(headerFlag(cfg.Headers), "header", "request header \"Name: value\" (repeatable)")
 	fs.StringVar(&cfg.Body, "body", "", "request body")
@@ -50,6 +60,10 @@ func main() {
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "per-request timeout, including reading the body")
 	fs.DurationVar(&cfg.Grace, "grace", 5*time.Second, "after Ctrl+C: how long to wait for in-flight requests")
 	stages := fs.String("stages", "", "ramp the load, DURATION:TARGET,... e.g. 30s:50,2m:50,30s:0 (targets are users or req/s)")
+	scenarioPath := fs.String("scenario", "", "JSON file with weighted requests, a CSV data feed and thresholds (instead of --url)")
+	var rules listFlag
+	fs.Var(&rules, "threshold", "fail with exit code 1 unless it holds: \"p95<300ms\" or \"errors<1%\" (repeatable)")
+	out := fs.String("out", "", "write the results as JSON to this file")
 	fs.Parse(os.Args[2:])
 
 	if fs.NArg() > 0 {
@@ -70,8 +84,33 @@ func main() {
 			fail(fmt.Errorf("--stages: %w", err))
 		}
 	}
+	if isSet(fs, "scenario") {
+		for _, name := range []string{"url", "method", "header", "body"} {
+			if isSet(fs, name) {
+				fail(fmt.Errorf("--%s can't be combined with --scenario", name))
+			}
+		}
+		var err error
+		if cfg.Scenario, err = scenario.Load(*scenarioPath); err != nil {
+			fail(fmt.Errorf("--scenario: %w", err))
+		}
+		rules = append(slices.Clone(cfg.Scenario.Thresholds), rules...)
+	}
+	for _, rule := range rules {
+		t, err := load.ParseThreshold(rule)
+		if err != nil {
+			fail(err)
+		}
+		cfg.Thresholds = append(cfg.Thresholds, t)
+	}
 	if err := cfg.Validate(); err != nil {
 		fail(err)
+	}
+
+	if isSet(fs, "out") {
+		if err := load.CheckWritable(*out); err != nil {
+			fail(fmt.Errorf("--out: %w", err))
+		}
 	}
 
 	size := fmt.Sprintf("%d users", cfg.VUs)
@@ -92,8 +131,16 @@ func main() {
 
 	stats := load.Run(stop, cfg, os.Stderr)
 	stats.Print(os.Stdout)
-	if stats.Stopped() {
+	if *out != "" {
+		if err := stats.WriteJSON(*out); err != nil {
+			fail(fmt.Errorf("--out: %w", err))
+		}
+	}
+	switch {
+	case stats.Stopped():
 		os.Exit(3)
+	case stats.Failed():
+		os.Exit(1)
 	}
 }
 

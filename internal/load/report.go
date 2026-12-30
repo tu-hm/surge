@@ -6,6 +6,7 @@ import (
 	"math"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tu-hm/surge/internal/hist"
 )
@@ -16,6 +17,16 @@ var percentiles = []float64{50, 90, 95, 99, 99.9}
 
 const maxStartLag = 100 * time.Millisecond
 
+type result struct {
+	name, class string
+	code        int // 0 when there was no complete response
+}
+
+type requestStats struct {
+	ok            hist.Hist
+	total, errors int64
+}
+
 type Stats struct {
 	cfg     Config
 	mu      sync.Mutex
@@ -23,7 +34,10 @@ type Stats struct {
 	ok      hist.Hist
 	failed  hist.Hist
 	classes map[string]int64
+	codes   map[int]int64
 	elapsed time.Duration
+
+	byRequest map[string]*requestStats // only filled for a scenario
 
 	dropped int64
 	maxLag  time.Duration
@@ -49,14 +63,20 @@ func (s *Stats) drop() {
 	s.current.dropped++
 }
 
-func (s *Stats) add(lat time.Duration, class string) {
+func (s *Stats) add(lat time.Duration, res result) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.inFlight--
-	s.classes[class]++
+	s.classes[res.class]++
 	s.total++
-	switch class {
+	if res.code != 0 {
+		s.codes[res.code]++
+	}
+	if res.name != "" {
+		s.request(res.name).add(lat, res.class)
+	}
+	switch res.class {
 	case "interrupted":
 		return
 	case "ok", "3xx":
@@ -69,6 +89,49 @@ func (s *Stats) add(lat time.Duration, class string) {
 	s.current.done++
 }
 
+func (r *requestStats) add(lat time.Duration, class string) {
+	r.total++
+	switch class {
+	case "interrupted":
+	case "ok", "3xx":
+		r.ok.Record(lat)
+	default:
+		r.errors++
+	}
+}
+
+func (s *Stats) request(name string) *requestStats {
+	r := s.byRequest[name]
+	if r == nil {
+		r = &requestStats{}
+		s.byRequest[name] = r
+	}
+	return r
+}
+
+func (s *Stats) requestNames() []string {
+	if s.cfg.Scenario == nil {
+		return nil
+	}
+	var names []string
+	for _, r := range s.cfg.Scenario.Requests {
+		names = append(names, r.Name)
+	}
+	return names
+}
+
+func (s *Stats) errorCount() int64 {
+	var n int64
+	for _, c := range errorClasses {
+		n += s.classes[c]
+	}
+	return n
+}
+
+func (s *Stats) throughput() float64 {
+	return float64(s.total-s.classes["interrupted"]) / s.elapsed.Seconds()
+}
+
 func (s *Stats) Stopped() bool { return s.stopped }
 
 func (s *Stats) Print(w io.Writer) {
@@ -78,15 +141,13 @@ func (s *Stats) Print(w io.Writer) {
 	}
 	if s.total == 0 {
 		fmt.Fprintln(w, "requests 0")
+		s.printThresholds(w)
 		return
 	}
-	var errs int64
-	for _, c := range errorClasses {
-		errs += s.classes[c]
-	}
+	errs := s.errorCount()
 
 	fmt.Fprintf(w, "requests     %d in %s\n", s.total, s.elapsed.Round(time.Millisecond))
-	fmt.Fprintf(w, "throughput   %.1f req/s\n", float64(s.total-s.classes["interrupted"])/s.elapsed.Seconds())
+	fmt.Fprintf(w, "throughput   %.1f req/s\n", s.throughput())
 	if s.cfg.Model == "open" {
 		s.printSchedule(w)
 	}
@@ -112,6 +173,29 @@ func (s *Stats) Print(w io.Writer) {
 	}
 	if lowSample {
 		fmt.Fprintln(w, "  * too few samples for this percentile to be reliable")
+	}
+	s.printByRequest(w)
+	s.printThresholds(w)
+}
+
+func (s *Stats) printByRequest(w io.Writer) {
+	names := s.requestNames()
+	if len(names) == 0 {
+		return
+	}
+	width := 0
+	for _, name := range names {
+		width = max(width, utf8.RuneCountInString(name))
+	}
+	fmt.Fprintln(w, "\nby request")
+	for _, name := range names {
+		r := s.request(name)
+		p95 := "n/a"
+		if r.ok.Total() > 0 {
+			p95 = formatDur(r.ok.Percentile(95))
+		}
+		fmt.Fprintf(w, "  %-*s  %d (%.1f%%)  p95 %s  errors %d\n",
+			width, name, r.total, percent(r.total, s.total), p95, r.errors)
 	}
 }
 

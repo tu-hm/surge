@@ -1,0 +1,10 @@
+{
+  "requests": [
+    {"name": "browse", "weight": 70, "method": "GET", "url": "http://localhost:8080/items?page={{page}}"},
+    {"name": "search", "weight": 20, "method": "GET", "url": "http://localhost:8080/search?q={{term}}"},
+    {"name": "checkout", "weight": 10, "method": "POST", "url": "http://localhost:8080/checkout",
+     "headers": {"Content-Type": "application/json"}, "body": "{\"user\": \"{{user}}\"}"}
+  ],
+  "data": "users.csv",
+  "thresholds": ["p95<300ms", "errors<1%"]
+}

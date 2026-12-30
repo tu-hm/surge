@@ -15,8 +15,8 @@ func printed(s *Stats) string {
 func TestFailuresStayOutOfSuccessLatency(t *testing.T) {
 	s := &Stats{classes: map[string]int64{}, elapsed: time.Second}
 	for range 100 {
-		s.add(50*time.Millisecond, "ok")
-		s.add(20*time.Microsecond, "conn_error")
+		s.add(50*time.Millisecond, result{class: "ok"})
+		s.add(20*time.Microsecond, result{class: "conn_error"})
 	}
 	if got := s.ok.Percentile(50); got < 49*time.Millisecond || got > 51*time.Millisecond {
 		t.Errorf("success p50 %v, want about 50ms", got)
@@ -28,7 +28,7 @@ func TestFailuresStayOutOfSuccessLatency(t *testing.T) {
 
 func TestPrintNoSuccesses(t *testing.T) {
 	s := &Stats{classes: map[string]int64{}, elapsed: time.Second}
-	s.add(time.Millisecond, "conn_error")
+	s.add(time.Millisecond, result{class: "conn_error"})
 	if out := printed(s); !strings.Contains(out, "successful requests (n=0)\n  n/a\n") {
 		t.Errorf("want n/a for successes, got:\n%s", out)
 	}
@@ -37,12 +37,12 @@ func TestPrintNoSuccesses(t *testing.T) {
 func TestPrintMarksLowSamplePercentiles(t *testing.T) {
 	s := &Stats{classes: map[string]int64{}, elapsed: time.Second}
 	for range 9_999 {
-		s.add(5*time.Millisecond, "ok")
+		s.add(5*time.Millisecond, result{class: "ok"})
 	}
 	if out := printed(s); strings.Count(out, "ms*") != 1 || !strings.Contains(out, "p99.9      4.98ms*") {
 		t.Errorf("9,999 samples: want only p99.9 marked, got:\n%s", out)
 	}
-	s.add(5*time.Millisecond, "ok")
+	s.add(5*time.Millisecond, result{class: "ok"})
 	if out := printed(s); strings.Contains(out, "*") {
 		t.Errorf("10,000 samples: want nothing marked, got:\n%s", out)
 	}

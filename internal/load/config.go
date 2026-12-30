@@ -3,13 +3,17 @@ package load
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"time"
+
+	"github.com/tu-hm/surge/internal/scenario"
 )
 
 type Config struct {
 	URL, Method, Body string
 	Headers           http.Header
+
+	Scenario   *scenario.Scenario // replaces URL, Method, Body and Headers
+	Thresholds []Threshold
 
 	Model string
 	VUs   int
@@ -38,26 +42,25 @@ func (c *Config) plan() []Stage {
 	return []Stage{{0, target}, {c.Duration, target}}
 }
 
+func (c *Config) nextCall() scenario.Call {
+	if c.Scenario != nil {
+		return c.Scenario.Next()
+	}
+	return scenario.Call{Method: c.Method, URL: c.URL, Body: c.Body, Header: c.Headers.Clone()}
+}
+
 func (c *Config) Length() time.Duration {
 	return totalDur(c.plan())
 }
 
 func (c *Config) Validate() error {
-	u, err := url.Parse(c.URL)
-	switch {
-	case c.URL == "":
-		return fmt.Errorf("--url is required")
-	case err != nil:
-		return fmt.Errorf("--url %q: %v", c.URL, err)
-	case u.Scheme != "http" && u.Scheme != "https":
-		return fmt.Errorf("--url %q: must start with http:// or https://", c.URL)
-	case u.Host == "":
-		return fmt.Errorf("--url %q: no host", c.URL)
-	}
-	switch c.Method {
-	case "GET", "POST", "PUT", "PATCH", "DELETE":
-	default:
-		return fmt.Errorf("--method must be GET, POST, PUT, PATCH or DELETE, not %q", c.Method)
+	if c.Scenario == nil {
+		if err := scenario.CheckURL(c.URL); err != nil {
+			return fmt.Errorf("--url %w", err)
+		}
+		if err := scenario.CheckMethod(c.Method); err != nil {
+			return fmt.Errorf("--method %w", err)
+		}
 	}
 	switch c.Model {
 	case "closed":

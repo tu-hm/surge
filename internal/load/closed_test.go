@@ -56,7 +56,7 @@ func TestDoOneSendsRequest(t *testing.T) {
 	cfg.Headers = http.Header{"X-Id": {"1"}, "Host": {"example.test"}}
 	client := newClient(cfg)
 	for range 2 {
-		if class := doOne(context.Background(), client, cfg); class != "ok" {
+		if class := doOne(context.Background(), client, cfg.nextCall()).class; class != "ok" {
 			t.Errorf("class %q, want ok", class)
 		}
 	}
@@ -87,7 +87,7 @@ func TestDoOneClasses(t *testing.T) {
 		srv := httptest.NewServer(tt.handler)
 		cfg := testConfig(srv.URL)
 		cfg.Timeout = 100 * time.Millisecond
-		if got := doOne(context.Background(), newClient(cfg), cfg); got != tt.want {
+		if got := doOne(context.Background(), newClient(cfg), cfg.nextCall()).class; got != tt.want {
 			t.Errorf("got %q, want %q", got, tt.want)
 		}
 		srv.Close()
@@ -96,7 +96,7 @@ func TestDoOneClasses(t *testing.T) {
 	srv := httptest.NewServer(status(200))
 	srv.Close()
 	cfg := testConfig(srv.URL)
-	if got := doOne(context.Background(), newClient(cfg), cfg); got != "conn_error" {
+	if got := doOne(context.Background(), newClient(cfg), cfg.nextCall()).class; got != "conn_error" {
 		t.Errorf("got %q, want conn_error", got)
 	}
 }

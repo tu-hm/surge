@@ -8,7 +8,7 @@ import (
 )
 
 func Run(stop context.Context, cfg Config, live io.Writer) *Stats {
-	s := &Stats{cfg: cfg, classes: map[string]int64{}}
+	s := &Stats{cfg: cfg, classes: map[string]int64{}, codes: map[int]int64{}, byRequest: map[string]*requestStats{}}
 	client := newClient(cfg)
 	defer client.CloseIdleConnections()
 
