@@ -1,29 +1,46 @@
 package load
 
 import (
-	http "net/http"
+	"fmt"
+	"net/http"
 	"net/url"
 	"time"
-	"fmt"
 )
 
 type Config struct {
 	URL, Method, Body string
-	Headers http.Header
+	Headers           http.Header
 
 	Model string
-	VUs int
+	VUs   int
 	Think time.Duration
 
-	Rate int
+	Rate        int
 	MaxInFlight int
 
+	Stages []Stage
+
 	Duration time.Duration
-	Timeout time.Duration
-	Grace time.Duration
+	Timeout  time.Duration
+	Grace    time.Duration
 }
 
 const MaxRate = 100_000
+
+func (c *Config) plan() []Stage {
+	if len(c.Stages) > 0 {
+		return c.Stages
+	}
+	target := float64(c.VUs)
+	if c.Model == "open" {
+		target = float64(c.Rate)
+	}
+	return []Stage{{0, target}, {c.Duration, target}}
+}
+
+func (c *Config) Length() time.Duration {
+	return totalDur(c.plan())
+}
 
 func (c *Config) Validate() error {
 	u, err := url.Parse(c.URL)
@@ -44,14 +61,14 @@ func (c *Config) Validate() error {
 	}
 	switch c.Model {
 	case "closed":
-		if c.VUs < 1 {
+		if len(c.Stages) == 0 && c.VUs < 1 {
 			return fmt.Errorf("--vus must be at least 1")
 		}
 		if c.Think < 0 {
 			return fmt.Errorf("--think can't be negative")
 		}
 	case "open":
-		if c.Rate <= 0 || c.Rate > MaxRate {
+		if len(c.Stages) == 0 && (c.Rate <= 0 || c.Rate > MaxRate) {
 			return fmt.Errorf("--rate must be above 0 and at most %d", MaxRate)
 		}
 		if c.MaxInFlight < 1 {
@@ -60,7 +77,14 @@ func (c *Config) Validate() error {
 	default:
 		return fmt.Errorf("--model must be closed or open, not %q", c.Model)
 	}
-	if c.Duration <= 0 {
+	if len(c.Stages) > 0 {
+		if c.Length() <= 0 {
+			return fmt.Errorf("--stages must last longer than 0s in total")
+		}
+		if top := maxTarget(c.Stages); top <= 0 || top > MaxRate {
+			return fmt.Errorf("--stages needs a highest target above 0 and at most %d", MaxRate)
+		}
+	} else if c.Duration <= 0 {
 		return fmt.Errorf("--duration must be above 0")
 	}
 	if c.Timeout <= 0 {

@@ -1,12 +1,15 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tu-hm/surge/internal/load"
@@ -45,6 +48,8 @@ func main() {
 	fs.IntVar(&cfg.MaxInFlight, "max-in-flight", 1000, "open model: max concurrent requests, the rest are dropped and counted")
 	fs.DurationVar(&cfg.Duration, "duration", 10*time.Second, "how long to keep starting requests")
 	fs.DurationVar(&cfg.Timeout, "timeout", 10*time.Second, "per-request timeout, including reading the body")
+	fs.DurationVar(&cfg.Grace, "grace", 5*time.Second, "after Ctrl+C: how long to wait for in-flight requests")
+	stages := fs.String("stages", "", "ramp the load, DURATION:TARGET,... e.g. 30s:50,2m:50,30s:0 (targets are users or req/s)")
 	fs.Parse(os.Args[2:])
 
 	if fs.NArg() > 0 {
@@ -54,17 +59,48 @@ func main() {
 	if err := checkModelFlags(fs, cfg.Model); err != nil {
 		fail(err)
 	}
+	if isSet(fs, "stages") {
+		for _, name := range []string{"vus", "rate", "duration"} {
+			if isSet(fs, name) {
+				fail(fmt.Errorf("--%s can't be combined with --stages", name))
+			}
+		}
+		var err error
+		if cfg.Stages, err = load.ParseStages(*stages); err != nil {
+			fail(fmt.Errorf("--stages: %w", err))
+		}
+	}
 	if err := cfg.Validate(); err != nil {
 		fail(err)
 	}
 
+	size := fmt.Sprintf("%d users", cfg.VUs)
 	if cfg.Model == "open" {
-		fmt.Printf("surge · open model · %d req/s · %s\n", cfg.Rate, cfg.Duration)
-		load.RunOpen(cfg).Print(os.Stdout)
-		return
+		size = fmt.Sprintf("%d req/s", cfg.Rate)
 	}
-	fmt.Printf("surge · closed model · %d users · %s\n", cfg.VUs, cfg.Duration)
-	load.RunClosed(cfg).Print(os.Stdout)
+	if cfg.Stages != nil {
+		size = "stages " + *stages
+	}
+	fmt.Printf("surge · %s model · %s · %s\n", cfg.Model, size, cfg.Length())
+
+	stop, unregister := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		<-stop.Done()
+		unregister()
+		fmt.Fprintf(os.Stderr, "\nstopping: waiting up to %s for in-flight requests (Ctrl+C again to quit now)\n", cfg.Grace)
+	}()
+
+	stats := load.Run(stop, cfg, os.Stderr)
+	stats.Print(os.Stdout)
+	if stats.Stopped() {
+		os.Exit(3)
+	}
+}
+
+func isSet(fs *flag.FlagSet, name string) bool {
+	found := false
+	fs.Visit(func(f *flag.Flag) { found = found || f.Name == name })
+	return found
 }
 
 func checkModelFlags(fs *flag.FlagSet, model string) error {

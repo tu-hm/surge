@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,7 +25,7 @@ func slowServer(t *testing.T, delay time.Duration) string {
 }
 
 func TestRunOpenKeepsScheduleWhenServerIsSlow(t *testing.T) {
-	s := RunOpen(openConfig(slowServer(t, 200*time.Millisecond)))
+	s := Run(context.Background(), openConfig(slowServer(t, 200*time.Millisecond)), nil)
 	if s.total != 100 || s.classes["ok"] != 100 || s.dropped != 0 {
 		t.Errorf("total %d, ok %d, dropped %d; want 100, 100, 0", s.total, s.classes["ok"], s.dropped)
 	}
@@ -33,7 +34,7 @@ func TestRunOpenKeepsScheduleWhenServerIsSlow(t *testing.T) {
 func TestRunOpenDropsWhenFull(t *testing.T) {
 	cfg := openConfig(slowServer(t, 300*time.Millisecond))
 	cfg.MaxInFlight = 10
-	s := RunOpen(cfg)
+	s := Run(context.Background(), cfg, nil)
 	if s.dropped == 0 || s.total+s.dropped != 100 {
 		t.Errorf("total %d + dropped %d; want 100 scheduled, some dropped", s.total, s.dropped)
 	}
@@ -57,11 +58,11 @@ func TestFreezeShowsInOpenModelOnly(t *testing.T) {
 
 	cfg := testConfig(frozen())
 	cfg.Duration, cfg.Think = time.Second, 10*time.Millisecond
-	closed := RunClosed(cfg).ok.Percentile(95)
+	closed := Run(context.Background(), cfg, nil).ok.Percentile(95)
 
 	cfg = openConfig(frozen())
 	cfg.Duration = time.Second
-	open := RunOpen(cfg).ok.Percentile(95)
+	open := Run(context.Background(), cfg, nil).ok.Percentile(95)
 
 	if closed > 100*time.Millisecond || open < 150*time.Millisecond {
 		t.Errorf("closed p95 %v, open p95 %v; want the stall only in the open one", closed, open)

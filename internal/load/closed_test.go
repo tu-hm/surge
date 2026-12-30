@@ -1,6 +1,7 @@
 package load
 
 import (
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -32,7 +33,7 @@ func TestRunClosedCountsEveryRequest(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	s := RunClosed(testConfig(srv.URL))
+	s := Run(context.Background(), testConfig(srv.URL), nil)
 	if s.total == 0 || s.total != got.Load() || s.classes["ok"] != s.total {
 		t.Errorf("total %d, ok %d, server saw %d", s.total, s.classes["ok"], got.Load())
 	}
@@ -55,7 +56,7 @@ func TestDoOneSendsRequest(t *testing.T) {
 	cfg.Headers = http.Header{"X-Id": {"1"}, "Host": {"example.test"}}
 	client := newClient(cfg)
 	for range 2 {
-		if _, class := doOne(client, cfg); class != "ok" {
+		if class := doOne(context.Background(), client, cfg); class != "ok" {
 			t.Errorf("class %q, want ok", class)
 		}
 	}
@@ -86,7 +87,7 @@ func TestDoOneClasses(t *testing.T) {
 		srv := httptest.NewServer(tt.handler)
 		cfg := testConfig(srv.URL)
 		cfg.Timeout = 100 * time.Millisecond
-		if _, got := doOne(newClient(cfg), cfg); got != tt.want {
+		if got := doOne(context.Background(), newClient(cfg), cfg); got != tt.want {
 			t.Errorf("got %q, want %q", got, tt.want)
 		}
 		srv.Close()
@@ -95,7 +96,7 @@ func TestDoOneClasses(t *testing.T) {
 	srv := httptest.NewServer(status(200))
 	srv.Close()
 	cfg := testConfig(srv.URL)
-	if _, got := doOne(newClient(cfg), cfg); got != "conn_error" {
+	if got := doOne(context.Background(), newClient(cfg), cfg); got != "conn_error" {
 		t.Errorf("got %q, want conn_error", got)
 	}
 }

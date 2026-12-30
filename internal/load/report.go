@@ -27,22 +27,55 @@ type Stats struct {
 
 	dropped int64
 	maxLag  time.Duration
+
+	sending  time.Duration
+	stopped  bool
+	inFlight int64
+	current  tally
+	seconds  []Second
+}
+
+func (s *Stats) begin(lag time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.inFlight++
+	s.maxLag = max(s.maxLag, lag)
+}
+
+func (s *Stats) drop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropped++
+	s.current.dropped++
 }
 
 func (s *Stats) add(lat time.Duration, class string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if class == "ok" || class == "3xx" {
-		s.ok.Record(lat)
-	} else {
-		s.failed.Record(lat)
-	}
+	s.inFlight--
 	s.classes[class]++
 	s.total++
+	switch class {
+	case "interrupted":
+		return
+	case "ok", "3xx":
+		s.ok.Record(lat)
+		s.current.ok.Record(lat)
+	default:
+		s.failed.Record(lat)
+		s.current.errors++
+	}
+	s.current.done++
 }
 
+func (s *Stats) Stopped() bool { return s.stopped }
+
 func (s *Stats) Print(w io.Writer) {
+	if s.stopped {
+		fmt.Fprintf(w, "INTERRUPTED after %s of %s: this is a partial result\n",
+			s.sending.Round(time.Millisecond), s.cfg.Length())
+	}
 	if s.total == 0 {
 		fmt.Fprintln(w, "requests 0")
 		return
@@ -53,7 +86,7 @@ func (s *Stats) Print(w io.Writer) {
 	}
 
 	fmt.Fprintf(w, "requests     %d in %s\n", s.total, s.elapsed.Round(time.Millisecond))
-	fmt.Fprintf(w, "throughput   %.1f req/s\n", float64(s.total)/s.elapsed.Seconds())
+	fmt.Fprintf(w, "throughput   %.1f req/s\n", float64(s.total-s.classes["interrupted"])/s.elapsed.Seconds())
 	if s.cfg.Model == "open" {
 		s.printSchedule(w)
 	}
@@ -68,6 +101,10 @@ func (s *Stats) Print(w io.Writer) {
 		}
 	}
 
+	if n := s.classes["interrupted"]; n > 0 {
+		fmt.Fprintf(w, "interrupted  %d (still running after the %s grace period)\n", n, s.cfg.Grace)
+	}
+
 	fmt.Fprintln(w)
 	lowSample := printLatency(w, "latency, successful requests", &s.ok)
 	if s.failed.Total() > 0 {
@@ -79,7 +116,14 @@ func (s *Stats) Print(w io.Writer) {
 }
 
 func (s *Stats) printSchedule(w io.Writer) {
-	fmt.Fprintf(w, "sent rate    %.1f req/s (target %d)\n", float64(s.total)/s.cfg.Duration.Seconds(), s.cfg.Rate)
+	target := fmt.Sprintf(" (target %d)", s.cfg.Rate)
+	if len(s.cfg.Stages) > 0 {
+		target = fmt.Sprintf(" (stages average %.1f)", averageTarget(s.cfg.Stages))
+		if s.stopped {
+			target = ""
+		}
+	}
+	fmt.Fprintf(w, "sent rate    %.1f req/s%s\n", float64(s.total)/s.sending.Seconds(), target)
 	fmt.Fprintf(w, "dropped      %d\n", s.dropped)
 	if s.dropped > 0 {
 		fmt.Fprintf(w, "  WARNING: --max-in-flight %d was full, so the target rate was not applied\n", s.cfg.MaxInFlight)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"strings"
@@ -12,7 +13,7 @@ import (
 )
 
 func newClient(cfg Config) *http.Client {
-	conns := cfg.VUs * 2
+	conns := int(math.Ceil(maxTarget(cfg.plan()))) * 2
 	if cfg.Model == "open" {
 		conns = cfg.MaxInFlight
 	}
@@ -28,10 +29,10 @@ func newClient(cfg Config) *http.Client {
 	}
 }
 
-func doOne(client *http.Client, cfg Config) (time.Duration, string) {
-	req, err := http.NewRequest(cfg.Method, cfg.URL, strings.NewReader(cfg.Body))
+func doOne(ctx context.Context, client *http.Client, cfg Config) string {
+	req, err := http.NewRequestWithContext(ctx, cfg.Method, cfg.URL, strings.NewReader(cfg.Body))
 	if err != nil {
-		return 0, "conn_error"
+		return "conn_error"
 	}
 
 	if cfg.Headers != nil {
@@ -41,14 +42,13 @@ func doOne(client *http.Client, cfg Config) (time.Duration, string) {
 		req.Host = host
 	}
 
-	t0 := time.Now()
 	resp, err := client.Do(req)
 	if err == nil {
 		_, err = io.Copy(io.Discard, resp.Body)
 		resp.Body.Close()
 	}
 
-	return time.Since(t0), classify(resp, err)
+	return classify(resp, err)
 }
 
 func classify(resp *http.Response, err error) string {
@@ -71,31 +71,50 @@ func classify(resp *http.Response, err error) string {
 	return "conn_error"
 }
 
-func RunClosed(cfg Config) *Stats {
-	s := &Stats{cfg: cfg, classes: map[string]int64{}}
-	client := newClient(cfg)
-	defer client.CloseIdleConnections()
+const adjustEvery = 100 * time.Millisecond
 
+func runClosed(stop, reqCtx context.Context, cfg Config, client *http.Client, s *Stats, wg *sync.WaitGroup) {
+	stages := cfg.plan()
 	start := time.Now()
-	deadline := start.Add(cfg.Duration)
+	run, cancel := context.WithDeadline(stop, start.Add(cfg.Length()))
+	defer cancel()
 
-	var wg sync.WaitGroup
-	for range cfg.VUs {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for time.Now().Before(deadline) {
-				lat, class := doOne(client, cfg)
-				s.add(lat, class)
-				if time.Until(deadline) <= cfg.Think {
-					return
-				}
-				time.Sleep(cfg.Think)
-			}
-		}()
+	tick := time.NewTicker(adjustEvery)
+	defer tick.Stop()
+
+	var users []context.CancelFunc
+	for {
+		want := int(math.Round(TargetAt(stages, time.Since(start))))
+		for len(users) < want {
+			ctx, remove := context.WithCancel(run)
+			users = append(users, remove)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				runUser(ctx, reqCtx, cfg, client, s)
+			}()
+		}
+		for len(users) > want {
+			users[len(users)-1]()
+			users = users[:len(users)-1]
+		}
+
+		select {
+		case <-run.Done():
+			return
+		case <-tick.C:
+		}
 	}
+}
 
-	wg.Wait()
-	s.elapsed = time.Since(start)
-	return s
+func runUser(ctx, reqCtx context.Context, cfg Config, client *http.Client, s *Stats) {
+	for ctx.Err() == nil {
+		s.begin(0)
+		t0 := time.Now()
+		class := doOne(reqCtx, client, cfg)
+		s.add(time.Since(t0), class)
+		if !sleep(ctx, cfg.Think) {
+			return
+		}
+	}
 }
