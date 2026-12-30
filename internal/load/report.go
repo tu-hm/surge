@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -22,91 +23,20 @@ type result struct {
 	code        int // 0 when there was no complete response
 }
 
-type requestStats struct {
-	ok            hist.Hist
-	total, errors int64
-}
-
 type Stats struct {
-	cfg     Config
-	mu      sync.Mutex
-	total   int64
-	ok      hist.Hist
-	failed  hist.Hist
-	classes map[string]int64
-	codes   map[int]int64
-	elapsed time.Duration
+	tally
+	cfg Config
 
-	byRequest map[string]*requestStats // only filled for a scenario
+	mu        sync.Mutex
+	recorders []*recorder
 
-	dropped int64
-	maxLag  time.Duration
+	dialed, dialNoPort, dialNoFile atomic.Int64
 
+	elapsed  time.Duration
 	sending  time.Duration
 	stopped  bool
-	inFlight int64
-	current  tally
+	problems []string
 	seconds  []Second
-}
-
-func (s *Stats) begin(lag time.Duration) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.inFlight++
-	s.maxLag = max(s.maxLag, lag)
-}
-
-func (s *Stats) drop() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.dropped++
-	s.current.dropped++
-}
-
-func (s *Stats) add(lat time.Duration, res result) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	s.inFlight--
-	s.classes[res.class]++
-	s.total++
-	if res.code != 0 {
-		s.codes[res.code]++
-	}
-	if res.name != "" {
-		s.request(res.name).add(lat, res.class)
-	}
-	switch res.class {
-	case "interrupted":
-		return
-	case "ok", "3xx":
-		s.ok.Record(lat)
-		s.current.ok.Record(lat)
-	default:
-		s.failed.Record(lat)
-		s.current.errors++
-	}
-	s.current.done++
-}
-
-func (r *requestStats) add(lat time.Duration, class string) {
-	r.total++
-	switch class {
-	case "interrupted":
-	case "ok", "3xx":
-		r.ok.Record(lat)
-	default:
-		r.errors++
-	}
-}
-
-func (s *Stats) request(name string) *requestStats {
-	r := s.byRequest[name]
-	if r == nil {
-		r = &requestStats{}
-		s.byRequest[name] = r
-	}
-	return r
 }
 
 func (s *Stats) requestNames() []string {
@@ -120,22 +50,17 @@ func (s *Stats) requestNames() []string {
 	return names
 }
 
-func (s *Stats) errorCount() int64 {
-	var n int64
-	for _, c := range errorClasses {
-		n += s.classes[c]
-	}
-	return n
-}
-
 func (s *Stats) throughput() float64 {
-	return float64(s.total-s.classes["interrupted"]) / s.elapsed.Seconds()
+	return float64(s.done()) / s.elapsed.Seconds()
 }
 
 func (s *Stats) Stopped() bool { return s.stopped }
 
 func (s *Stats) Print(w io.Writer) {
-	if s.stopped {
+	for _, p := range s.problems {
+		fmt.Fprintf(w, "INCOMPLETE: %s\n", p)
+	}
+	if s.stopped && len(s.problems) == 0 {
 		fmt.Fprintf(w, "INTERRUPTED after %s of %s: this is a partial result\n",
 			s.sending.Round(time.Millisecond), s.cfg.Length())
 	}
@@ -151,6 +76,7 @@ func (s *Stats) Print(w io.Writer) {
 	if s.cfg.Model == "open" {
 		s.printSchedule(w)
 	}
+	s.printHealth(w)
 	fmt.Fprintf(w, "ok           %d\n", s.classes["ok"])
 	if n := s.classes["3xx"]; n > 0 {
 		fmt.Fprintf(w, "3xx          %d (redirects are not followed)\n", n)
@@ -176,6 +102,24 @@ func (s *Stats) Print(w io.Writer) {
 	}
 	s.printByRequest(w)
 	s.printThresholds(w)
+}
+
+func (s *Stats) printHealth(w io.Writer) {
+	fmt.Fprintf(w, "connections  %d opened\n", s.conns)
+	if n := s.noPorts; n > 0 {
+		fmt.Fprintf(w, "  WARNING: %d connections failed because this machine ran out of local ports\n", n)
+	}
+	if n := s.noFiles; n > 0 {
+		fmt.Fprintf(w, "  WARNING: %d connections failed because of the open files limit; raise it with ulimit -n\n", n)
+	}
+	peak := s.peakCPU()
+	if peak == 0 {
+		return
+	}
+	fmt.Fprintf(w, "own cpu      %.0f%% of the machine at peak\n", peak)
+	if peak > maxCPU {
+		fmt.Fprintf(w, "  WARNING: above %.0f%%, surge itself may be the bottleneck; latencies are suspect\n", maxCPU)
+	}
 }
 
 func (s *Stats) printByRequest(w io.Writer) {

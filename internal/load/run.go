@@ -3,26 +3,38 @@ package load
 import (
 	"context"
 	"io"
+	"net/http"
 	"sync"
 	"time"
 )
 
 func Run(stop context.Context, cfg Config, live io.Writer) *Stats {
-	s := &Stats{cfg: cfg, classes: map[string]int64{}, codes: map[int]int64{}, byRequest: map[string]*requestStats{}}
+	return RunFrom(stop, cfg, time.Now(), func(t Tick) {
+		if live != nil && t.Final == nil {
+			sec := t.second()
+			sec.Print(live)
+		}
+	})
+}
+
+func RunFrom(stop context.Context, cfg Config, start time.Time, emit func(Tick)) *Stats {
+	s := &Stats{cfg: cfg}
 	client := newClient(cfg)
+	transport := client.Transport.(*http.Transport)
+	transport.DialContext = s.dial
+	transport.ForceAttemptHTTP2 = true
 	defer client.CloseIdleConnections()
 
 	reqCtx, cancelReqs := context.WithCancel(context.Background())
 	defer cancelReqs()
 
-	start := time.Now()
-	stopLive := startLive(s, start, live)
+	stopLive := startLive(s, start, emit)
 
 	var wg sync.WaitGroup
 	if cfg.Model == "open" {
-		runOpen(stop, reqCtx, cfg, client, s, &wg)
+		runOpen(stop, reqCtx, cfg, start, client, s, &wg)
 	} else {
-		runClosed(stop, reqCtx, cfg, client, s, &wg)
+		runClosed(stop, reqCtx, cfg, start, client, s, &wg)
 	}
 	s.sending = cfg.Length()
 	if stop.Err() != nil {

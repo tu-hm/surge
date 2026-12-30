@@ -3,15 +3,9 @@ package load
 import (
 	"fmt"
 	"io"
+	"math"
 	"time"
-
-	"github.com/tu-hm/surge/internal/hist"
 )
-
-type tally struct {
-	ok                    hist.Hist
-	done, errors, dropped int64
-}
 
 type Second struct {
 	At       time.Duration
@@ -22,28 +16,32 @@ type Second struct {
 	Errors   int64
 	Dropped  int64
 	InFlight int64
+	CPU      float64
 }
 
-func (s *Stats) takeSecond(at time.Duration) Second {
-	s.mu.Lock()
-	cur, inFlight := s.current, s.inFlight
-	s.current = tally{}
-	s.mu.Unlock()
-
-	sec := Second{
-		At: at, Span: at, Done: cur.done,
-		OK: cur.ok.Total(), P95: cur.ok.Percentile(95),
-		Errors: cur.errors, Dropped: cur.dropped, InFlight: inFlight,
+func (t *Tick) second() Second {
+	return Second{
+		At: t.At, Span: t.Span, Done: t.tally.done(),
+		OK: t.tally.ok.Total(), P95: t.tally.ok.Percentile(95),
+		Errors: t.tally.errorCount(), Dropped: t.tally.dropped, InFlight: t.InFlight, CPU: t.CPU,
 	}
-	if n := len(s.seconds); n > 0 {
-		sec.Span = at - s.seconds[n-1].At
-	}
-	s.seconds = append(s.seconds, sec)
-	return sec
 }
 
-func startLive(s *Stats, start time.Time, w io.Writer) (stop func()) {
+func startLive(s *Stats, start time.Time, emit func(Tick)) (stop func()) {
 	quit, finished := make(chan struct{}), make(chan struct{})
+	last, lastCPU := Tick{}, cpuTime()
+	take := func(at time.Duration) Tick {
+		cpu := cpuTime()
+		t := Tick{Second: max(last.Second+1, int(math.Round(at.Seconds()))), At: at, Span: at - last.At}
+		if t.Span >= minCPUSpan {
+			t.CPU = cpuPercent(cpu-lastCPU, t.Span)
+		}
+		t.tally, t.InFlight = s.collect()
+		s.merge(t.tally)
+		s.seconds = append(s.seconds, t.second())
+		last, lastCPU = t, cpu
+		return t
+	}
 	go func() {
 		defer close(finished)
 		tick := time.NewTicker(time.Second)
@@ -51,13 +49,12 @@ func startLive(s *Stats, start time.Time, w io.Writer) (stop func()) {
 		for {
 			select {
 			case <-quit:
-				s.takeSecond(time.Since(start))
+				t := take(time.Since(start))
+				t.Final = &Final{Sending: s.sending, Elapsed: s.elapsed, Stopped: s.stopped}
+				emit(t)
 				return
 			case <-tick.C:
-				sec := s.takeSecond(time.Since(start))
-				if w != nil {
-					sec.print(w)
-				}
+				emit(take(time.Since(start)))
 			}
 		}
 	}()
@@ -67,7 +64,7 @@ func startLive(s *Stats, start time.Time, w io.Writer) (stop func()) {
 	}
 }
 
-func (sec Second) print(w io.Writer) {
+func (sec Second) Print(w io.Writer) {
 	p95 := "n/a"
 	if sec.OK > 0 {
 		p95 = formatDur(sec.P95)

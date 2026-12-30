@@ -4,10 +4,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["model", "stopped", "duration_s", "requests", "achieved_rps", "errors", "interrupted", "dropped",
+    "connections", "cpu_peak_pct",
     "latency_ms", "status_codes", "by_request", "thresholds", "series"],
   "properties": {
     "model": {"enum": ["open", "closed"]},
-    "stopped": {"type": "boolean", "description": "true when the run was interrupted, so the result is partial"},
+    "stopped": {"type": "boolean", "description": "true when the run was interrupted or lost an agent, so the result is partial"},
     "duration_s": {"type": "number", "minimum": 0, "description": "how long requests were being started"},
     "requests": {"$ref": "#/$defs/count"},
     "achieved_rps": {"type": "number", "minimum": 0, "description": "completed requests / time to the last completion"},
@@ -24,6 +25,8 @@
     },
     "interrupted": {"$ref": "#/$defs/count"},
     "dropped": {"$ref": "#/$defs/count"},
+    "connections": {"$ref": "#/$defs/count"},
+    "cpu_peak_pct": {"type": "number", "minimum": 0, "description": "surge's own CPU in its busiest second, % of the whole machine; 0 when not measured"},
     "latency_ms": {
       "type": "object",
       "description": "successful requests only",

@@ -79,9 +79,8 @@ func classify(resp *http.Response, err error) string {
 
 const adjustEvery = 100 * time.Millisecond
 
-func runClosed(stop, reqCtx context.Context, cfg Config, client *http.Client, s *Stats, wg *sync.WaitGroup) {
+func runClosed(stop, reqCtx context.Context, cfg Config, start time.Time, client *http.Client, s *Stats, wg *sync.WaitGroup) {
 	stages := cfg.plan()
-	start := time.Now()
 	run, cancel := context.WithDeadline(stop, start.Add(cfg.Length()))
 	defer cancel()
 
@@ -90,14 +89,15 @@ func runClosed(stop, reqCtx context.Context, cfg Config, client *http.Client, s 
 
 	var users []context.CancelFunc
 	for {
-		want := int(math.Round(TargetAt(stages, time.Since(start))))
+		want := cfg.share(int(math.Round(TargetAt(stages, time.Since(start)))))
 		for len(users) < want {
 			ctx, remove := context.WithCancel(run)
+			rec := s.recorder(len(users))
 			users = append(users, remove)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				runUser(ctx, reqCtx, cfg, client, s)
+				runUser(ctx, reqCtx, cfg, client, rec)
 			}()
 		}
 		for len(users) > want {
@@ -113,13 +113,13 @@ func runClosed(stop, reqCtx context.Context, cfg Config, client *http.Client, s 
 	}
 }
 
-func runUser(ctx, reqCtx context.Context, cfg Config, client *http.Client, s *Stats) {
+func runUser(ctx, reqCtx context.Context, cfg Config, client *http.Client, rec *recorder) {
 	for ctx.Err() == nil {
 		call := cfg.nextCall()
-		s.begin(0)
+		rec.begin(0)
 		t0 := time.Now()
 		res := doOne(reqCtx, client, call)
-		s.add(time.Since(t0), res)
+		rec.end(time.Since(t0), res)
 		if !sleep(ctx, cfg.Think) {
 			return
 		}

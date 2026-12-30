@@ -16,8 +16,7 @@ import (
 )
 
 func newTestStats(rules ...string) *Stats {
-	s := &Stats{classes: map[string]int64{}, codes: map[int]int64{}, byRequest: map[string]*requestStats{},
-		elapsed: time.Second, sending: time.Second}
+	s := &Stats{elapsed: time.Second, sending: time.Second}
 	for _, rule := range rules {
 		t, err := ParseThreshold(rule)
 		if err != nil {

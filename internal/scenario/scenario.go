@@ -28,8 +28,11 @@ type Scenario struct {
 
 	compiled []compiled
 	cum      []int
+	columns  []string
 	rows     [][]string
 	sent     atomic.Uint64
+
+	part, parts uint64
 }
 
 // Call is one request ready to send, with its placeholders filled in.
@@ -62,23 +65,22 @@ func Load(path string) (*Scenario, error) {
 		return nil, fmt.Errorf("%s: unexpected content after the scenario", path)
 	}
 
-	var columns []string
 	if s.Data != "" {
 		dataPath := s.Data
 		if !filepath.IsAbs(dataPath) {
 			dataPath = filepath.Join(filepath.Dir(path), dataPath)
 		}
-		if columns, s.rows, err = readCSV(dataPath); err != nil {
+		if s.columns, s.rows, err = readCSV(dataPath); err != nil {
 			return nil, err
 		}
 	}
-	if err := s.compile(columns); err != nil {
+	if err := s.compile(); err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return s, nil
 }
 
-func (s *Scenario) compile(columns []string) error {
+func (s *Scenario) compile() error {
 	total := 0
 	names := map[string]bool{}
 	for i := range s.Requests {
@@ -104,7 +106,7 @@ func (s *Scenario) compile(columns []string) error {
 		total += r.Weight
 		s.cum = append(s.cum, total)
 
-		c, err := compileRequest(*r, columns)
+		c, err := compileRequest(*r, s.columns)
 		if err != nil {
 			return fmt.Errorf("request %q: %w", r.Name, err)
 		}
@@ -165,7 +167,8 @@ func (s *Scenario) nextRow() []string {
 	if len(s.rows) == 0 {
 		return nil
 	}
-	return s.rows[(s.sent.Add(1)-1)%uint64(len(s.rows))]
+	n := (s.sent.Add(1)-1)*max(1, s.parts) + s.part
+	return s.rows[n%uint64(len(s.rows))]
 }
 
 func (s *Scenario) call(i int, row []string) Call {

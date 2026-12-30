@@ -32,8 +32,8 @@ func TestClosedStagesAddAndRemoveUsers(t *testing.T) {
 	if high.Load() != 10 || peak.Load() != 2 {
 		t.Errorf("peak %d users in the hold, %d after the drop; want 10, 2", high.Load(), peak.Load())
 	}
-	if s.classes["ok"] != s.total || s.inFlight != 0 {
-		t.Errorf("total %d, ok %d, in flight %d; removed users must finish their request", s.total, s.classes["ok"], s.inFlight)
+	if s.classes["ok"] != s.total || s.seconds[len(s.seconds)-1].InFlight != 0 {
+		t.Errorf("total %d, ok %d, in flight %d; removed users must finish their request", s.total, s.classes["ok"], s.seconds[len(s.seconds)-1].InFlight)
 	}
 }
 

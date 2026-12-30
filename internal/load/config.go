@@ -12,8 +12,8 @@ type Config struct {
 	URL, Method, Body string
 	Headers           http.Header
 
-	Scenario   *scenario.Scenario // replaces URL, Method, Body and Headers
-	Thresholds []Threshold
+	Scenario   *scenario.Scenario `json:"-"` // replaces URL, Method, Body and Headers
+	Thresholds []Threshold        `json:"-"`
 
 	Model string
 	VUs   int
@@ -27,9 +27,23 @@ type Config struct {
 	Duration time.Duration
 	Timeout  time.Duration
 	Grace    time.Duration
+
+	Part, Parts int
 }
 
 const MaxRate = 100_000
+
+func (c *Config) parts() int { return max(1, c.Parts) }
+
+func (c *Config) share(n int) int {
+	return (n + c.parts() - 1 - c.Part) / c.parts()
+}
+
+func (c Config) ForPart(part int) Config {
+	c.Part = part
+	c.MaxInFlight = c.share(c.MaxInFlight)
+	return c
+}
 
 func (c *Config) plan() []Stage {
 	if len(c.Stages) > 0 {
@@ -54,6 +68,10 @@ func (c *Config) Length() time.Duration {
 }
 
 func (c *Config) Validate() error {
+	maxRate := MaxRate * c.parts()
+	if c.Part < 0 || c.Part >= c.parts() {
+		return fmt.Errorf("part %d of %d doesn't exist", c.Part, c.parts())
+	}
 	if c.Scenario == nil {
 		if err := scenario.CheckURL(c.URL); err != nil {
 			return fmt.Errorf("--url %w", err)
@@ -71,8 +89,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("--think can't be negative")
 		}
 	case "open":
-		if len(c.Stages) == 0 && (c.Rate <= 0 || c.Rate > MaxRate) {
-			return fmt.Errorf("--rate must be above 0 and at most %d", MaxRate)
+		if len(c.Stages) == 0 && (c.Rate <= 0 || c.Rate > maxRate) {
+			return fmt.Errorf("--rate must be above 0 and at most %d per process", MaxRate)
 		}
 		if c.MaxInFlight < 1 {
 			return fmt.Errorf("--max-in-flight must be at least 1")
@@ -84,8 +102,8 @@ func (c *Config) Validate() error {
 		if c.Length() <= 0 {
 			return fmt.Errorf("--stages must last longer than 0s in total")
 		}
-		if top := maxTarget(c.Stages); top <= 0 || top > MaxRate {
-			return fmt.Errorf("--stages needs a highest target above 0 and at most %d", MaxRate)
+		if top := maxTarget(c.Stages); top <= 0 || top > float64(maxRate) {
+			return fmt.Errorf("--stages needs a highest target above 0 and at most %d per process", MaxRate)
 		}
 	} else if c.Duration <= 0 {
 		return fmt.Errorf("--duration must be above 0")

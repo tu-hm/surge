@@ -22,6 +22,8 @@ type results struct {
 	Errors      map[string]int64         `json:"errors"`
 	Interrupted int64                    `json:"interrupted"`
 	Dropped     int64                    `json:"dropped"`
+	Connections int64                    `json:"connections"`
+	CPUPeakPct  float64                  `json:"cpu_peak_pct"`
 	LatencyMS   map[string]*float64      `json:"latency_ms"`
 	StatusCodes map[string]int64         `json:"status_codes"`
 	ByRequest   map[string]requestResult `json:"by_request"`
@@ -53,6 +55,8 @@ func (s *Stats) results() results {
 		Errors:      map[string]int64{},
 		Interrupted: s.classes["interrupted"],
 		Dropped:     s.dropped,
+		Connections: s.conns,
+		CPUPeakPct:  round3(s.peakCPU()),
 		LatencyMS:   map[string]*float64{"max": millis(&s.ok, s.ok.Max())},
 		StatusCodes: map[string]int64{},
 		ByRequest:   map[string]requestResult{},

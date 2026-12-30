@@ -7,12 +7,13 @@ import (
 	"time"
 )
 
-func runOpen(stop, reqCtx context.Context, cfg Config, client *http.Client, s *Stats, wg *sync.WaitGroup) {
+func runOpen(stop, reqCtx context.Context, cfg Config, start time.Time, client *http.Client, s *Stats, wg *sync.WaitGroup) {
 	stages := cfg.plan()
-	slots := make(chan struct{}, cfg.MaxInFlight)
-	start := time.Now()
+	jobs := make(chan time.Time)
+	defer close(jobs)
+	workers := 0
 
-	for i := 0; ; i++ {
+	for i := cfg.Part; ; i += cfg.parts() {
 		offset, ok := dueAt(stages, i)
 		if !ok {
 			return
@@ -23,19 +24,28 @@ func runOpen(stop, reqCtx context.Context, cfg Config, client *http.Client, s *S
 		}
 
 		select {
-		case slots <- struct{}{}:
+		case jobs <- intended:
+			continue
 		default:
-			s.drop()
+		}
+		if workers == cfg.MaxInFlight {
+			s.recorder(0).drop()
 			continue
 		}
-
-		s.begin(time.Since(intended))
+		rec := s.recorder(workers)
+		workers++
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			res := doOne(reqCtx, client, cfg.nextCall())
-			s.add(time.Since(intended), res)
-			<-slots
+			send := func(intended time.Time) {
+				rec.begin(time.Since(intended))
+				res := doOne(reqCtx, client, cfg.nextCall())
+				rec.end(time.Since(intended), res)
+			}
+			send(intended)
+			for intended := range jobs {
+				send(intended)
+			}
 		}()
 	}
 }
