@@ -14,13 +14,19 @@ var errorClasses = []string{"timeout", "conn_error", "4xx", "5xx"}
 
 var percentiles = []float64{50, 90, 95, 99, 99.9}
 
+const maxStartLag = 100 * time.Millisecond
+
 type Stats struct {
+	cfg     Config
 	mu      sync.Mutex
 	total   int64
 	ok      hist.Hist
 	failed  hist.Hist
 	classes map[string]int64
 	elapsed time.Duration
+
+	dropped int64
+	maxLag  time.Duration
 }
 
 func (s *Stats) add(lat time.Duration, class string) {
@@ -48,6 +54,9 @@ func (s *Stats) Print(w io.Writer) {
 
 	fmt.Fprintf(w, "requests     %d in %s\n", s.total, s.elapsed.Round(time.Millisecond))
 	fmt.Fprintf(w, "throughput   %.1f req/s\n", float64(s.total)/s.elapsed.Seconds())
+	if s.cfg.Model == "open" {
+		s.printSchedule(w)
+	}
 	fmt.Fprintf(w, "ok           %d\n", s.classes["ok"])
 	if n := s.classes["3xx"]; n > 0 {
 		fmt.Fprintf(w, "3xx          %d (redirects are not followed)\n", n)
@@ -66,6 +75,18 @@ func (s *Stats) Print(w io.Writer) {
 	}
 	if lowSample {
 		fmt.Fprintln(w, "  * too few samples for this percentile to be reliable")
+	}
+}
+
+func (s *Stats) printSchedule(w io.Writer) {
+	fmt.Fprintf(w, "sent rate    %.1f req/s (target %d)\n", float64(s.total)/s.cfg.Duration.Seconds(), s.cfg.Rate)
+	fmt.Fprintf(w, "dropped      %d\n", s.dropped)
+	if s.dropped > 0 {
+		fmt.Fprintf(w, "  WARNING: --max-in-flight %d was full, so the target rate was not applied\n", s.cfg.MaxInFlight)
+	}
+	fmt.Fprintf(w, "start lag    %s max\n", formatDur(s.maxLag))
+	if s.maxLag > maxStartLag {
+		fmt.Fprintln(w, "  WARNING: surge fell behind its schedule; latencies include its own delay")
 	}
 }
 

@@ -12,14 +12,18 @@ import (
 )
 
 func newClient(cfg Config) *http.Client {
+	conns := cfg.VUs * 2
+	if cfg.Model == "open" {
+		conns = cfg.MaxInFlight
+	}
 	return &http.Client{
 		Timeout: cfg.Timeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		},
 		Transport: &http.Transport{
-			MaxIdleConns:        cfg.VUs * 2,
-			MaxIdleConnsPerHost: cfg.VUs * 2,
+			MaxIdleConns:        conns,
+			MaxIdleConnsPerHost: conns,
 		},
 	}
 }
@@ -68,7 +72,7 @@ func classify(resp *http.Response, err error) string {
 }
 
 func RunClosed(cfg Config) *Stats {
-	s := &Stats{classes: map[string]int64{}}
+	s := &Stats{cfg: cfg, classes: map[string]int64{}}
 	client := newClient(cfg)
 	defer client.CloseIdleConnections()
 
